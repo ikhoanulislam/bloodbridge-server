@@ -1,28 +1,54 @@
 ﻿import app from "./app.js";
 import { env } from "./config/env.js";
+import {
+  connectDatabase,
+  disconnectDatabase,
+} from "./config/database.js";
 
-const server = app.listen(env.PORT, () => {
-  console.log("---------------------------------------");
-  console.log("BloodBridge API started successfully");
-  console.log(`Environment: ${env.NODE_ENV}`);
-  console.log(`Server: http://localhost:${env.PORT}`);
-  console.log(`Health: http://localhost:${env.PORT}/api/health`);
-  console.log("---------------------------------------");
-});
+async function startServer() {
+  try {
+    await connectDatabase();
 
-server.on("error", (error) => {
-  console.error("Server startup failed:", error.message);
-  process.exit(1);
-});
+    const server = app.listen(env.PORT, () => {
+      console.log("---------------------------------------");
+      console.log("BloodBridge API started successfully");
+      console.log(`Environment: ${env.NODE_ENV}`);
+      console.log(`Server: http://localhost:${env.PORT}`);
+      console.log(`Health: http://localhost:${env.PORT}/api/health`);
+      console.log("---------------------------------------");
+    });
 
-function shutdown(signal: string) {
-  console.log(`${signal} received. Shutting down...`);
+    server.on("error", async (error) => {
+      console.error("Server error:", (error as NodeJS.ErrnoException).code ?? error.name);
+      await disconnectDatabase();
+      process.exit(1);
+    });
 
-  server.close(() => {
-    console.log("Server closed successfully.");
-    process.exit(0);
-  });
+    function shutdown(signal: string) {
+      console.log(`${signal} received. Shutting down...`);
+
+      server.close(async () => {
+        try {
+          await disconnectDatabase();
+          process.exit(0);
+        } catch {
+          process.exit(1);
+        }
+      });
+    }
+
+    process.once("SIGINT", () => shutdown("SIGINT"));
+    process.once("SIGTERM", () => shutdown("SIGTERM"));
+  } catch (error) {
+    console.error(
+      "Startup failed:",
+      error instanceof Error ? error.name : "Unknown error"
+    );
+
+    await disconnectDatabase().catch(() => {});
+    process.exit(1);
+  }
 }
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+void startServer();
+
