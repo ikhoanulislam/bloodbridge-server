@@ -7,7 +7,16 @@ const app = express();
 
 app.disable("x-powered-by");
 
-app.use(helmet());
+const helmetFactory: unknown =
+  typeof helmet === "function"
+    ? helmet
+    : (helmet as unknown as { default: unknown }).default;
+
+if (typeof helmetFactory !== "function") {
+  throw new Error("Helmet middleware initialization failed");
+}
+
+app.use(helmetFactory());
 
 app.use(
   cors({
