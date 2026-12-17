@@ -1,8 +1,16 @@
 ﻿import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import { toNodeHandler } from "better-auth/node";
+
 import { env } from "./config/env.js";
 import { db } from "./config/database.js";
+import { auth } from "./config/auth.js";
+
+import {
+  verifyJWT,
+  requireRoles,
+} from "./middlewares/auth.middleware.js";
 
 const app = express();
 
@@ -27,6 +35,9 @@ app.use(
     credentials: true,
   })
 );
+
+// Better Auth routes
+app.all("/api/auth/*splat", toNodeHandler(auth));
 
 // JSON parser
 app.use(express.json({ limit: "1mb" }));
@@ -64,6 +75,53 @@ app.get("/api/health", async (_req, res) => {
     });
   }
 });
+
+// Protected user profile
+app.get("/api/me", verifyJWT, (_req, res) => {
+  res.status(200).json({
+    success: true,
+    user: res.locals.authUser,
+  });
+});
+
+// Donor-only access
+app.get(
+  "/api/donor/check",
+  verifyJWT,
+  requireRoles("donor"),
+  (_req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Donor access granted",
+    });
+  }
+);
+
+// Volunteer-only access
+app.get(
+  "/api/volunteer/check",
+  verifyJWT,
+  requireRoles("volunteer"),
+  (_req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Volunteer access granted",
+    });
+  }
+);
+
+// Admin-only access
+app.get(
+  "/api/admin/check",
+  verifyJWT,
+  requireRoles("admin"),
+  (_req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Admin access granted",
+    });
+  }
+);
 
 // 404 handler
 app.use((_req, res) => {
