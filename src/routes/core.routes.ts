@@ -322,4 +322,138 @@ coreRouter.get("/admin/contact-messages",verifyJWT,requireRoles("admin"),async(r
   res.set("Cache-Control","private, no-store");
   res.json({success:true,items:items.map(v=>({id:String(v._id),name:v.name,email:v.email,subject:v.subject,message:v.message,createdAt:v.createdAt})),page,total,pages:Math.ceil(total/10)});
 });
+// Public, aggregate-only community impact.
+// Location names: Open Admin Data Bangladesh, CC-BY-4.0.
+// https://github.com/open-admin-data/bangladesh-administrative-divisions
+const impactLocations = [
+  {
+    "division": "Barishal",
+    "districts": [
+      "Barguna",
+      "Barishal",
+      "Bhola",
+      "Jhalokati",
+      "Patuakhali",
+      "Pirojpur"
+    ]
+  },
+  {
+    "division": "Chattogram",
+    "districts": [
+      "Bandarban",
+      "Brahmanbaria",
+      "Chandpur",
+      "Chattogram",
+      "Cumilla",
+      "Cox's Bazar",
+      "Feni",
+      "Khagrachhari",
+      "Lakshmipur",
+      "Noakhali",
+      "Rangamati"
+    ]
+  },
+  {
+    "division": "Dhaka",
+    "districts": [
+      "Dhaka",
+      "Faridpur",
+      "Gazipur",
+      "Gopalganj",
+      "Kishoreganj",
+      "Madaripur",
+      "Manikganj",
+      "Munshiganj",
+      "Narayanganj",
+      "Narsingdi",
+      "Rajbari",
+      "Shariatpur",
+      "Tangail"
+    ]
+  },
+  {
+    "division": "Khulna",
+    "districts": [
+      "Bagerhat",
+      "Chuadanga",
+      "Jashore",
+      "Jhenaidah",
+      "Khulna",
+      "Kushtia",
+      "Magura",
+      "Meherpur",
+      "Narail",
+      "Satkhira"
+    ]
+  },
+  {
+    "division": "Mymensingh",
+    "districts": [
+      "Jamalpur",
+      "Mymensingh",
+      "Netrakona",
+      "Sherpur"
+    ]
+  },
+  {
+    "division": "Rajshahi",
+    "districts": [
+      "Bogura",
+      "Joypurhat",
+      "Naogaon",
+      "Natore",
+      "Chapainababganj",
+      "Pabna",
+      "Rajshahi",
+      "Sirajganj"
+    ]
+  },
+  {
+    "division": "Rangpur",
+    "districts": [
+      "Dinajpur",
+      "Gaibandha",
+      "Kurigram",
+      "Lalmonirhat",
+      "Nilphamari",
+      "Panchagarh",
+      "Rangpur",
+      "Thakurgaon"
+    ]
+  },
+  {
+    "division": "Sylhet",
+    "districts": [
+      "Habiganj",
+      "Moulvibazar",
+      "Sunamganj",
+      "Sylhet"
+    ]
+  }
+];
+coreRouter.get("/public/impact", async (_req, res) => {
+  const active: Filter<Account> = { role: "donor", status: "active" };
+  const [activeDonors, pendingRequests, completedRequests, rows] = await Promise.all([
+    users.countDocuments(active, { maxTimeMS: 5000 }),
+    requests.countDocuments({ status: "pending" }, { maxTimeMS: 5000 }),
+    requests.countDocuments({ status: "done" }, { maxTimeMS: 5000 }),
+    users.aggregate<{ _id: { division: string; district: string }; count: number }>([
+      { $match: { ...active, $or: impactLocations.map(({ division, districts }) => ({
+        division, district: { $in: districts }
+      })) } },
+      { $group: { _id: { division: "$division", district: "$district" }, count: { $sum: 1 } } }
+    ], { maxTimeMS: 5000 }).toArray()
+  ]);
+  const districts = rows.map(({ _id, count }) => ({ ..._id, count }));
+  res.set("Cache-Control", "public, max-age=30");
+  res.json({
+    success: true,
+    activeDonors,
+    pendingRequests,
+    completedRequests,
+    districts,
+    updatedAt: new Date().toISOString(),
+  });
+});
+
 coreRouter.use(handleError);
