@@ -161,7 +161,7 @@ coreRouter.patch("/requests/:id/status",verifyJWT,all,async(req,res)=>{
   const a=actor(res),r=await findRequest(req.params.id);
   const change=body(req).status;
   if(a.role==="donor"&&r.requesterId!==a.id) throw new HttpError(403,"Access forbidden.");
-  if(!((r.status==="inprogress"&&(change==="done"||change==="canceled"))||(r.status==="pending"&&change==="canceled"))) throw new HttpError(409,"Invalid status transition.");
+  if(!(r.status==="inprogress"&&(change==="done"||change==="canceled"))) throw new HttpError(409,"Invalid status transition.");
   const result=await requests.updateOne({_id:r._id,status:r.status,...(a.role==="donor"?{requesterId:a.id}:{})},{$set:{status:change,updatedAt:new Date()}});
   if(!result.matchedCount) throw new HttpError(409,"Request has changed.");
   res.json({success:true});

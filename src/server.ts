@@ -1,4 +1,4 @@
-﻿import app from "./app.js";
+import app from "./app.js";
 import { env } from "./config/env.js";
 import {
   connectDatabase,
@@ -42,7 +42,7 @@ async function startServer() {
   } catch (error) {
     console.error(
       "Startup failed:",
-      error instanceof Error ? error.name : "Unknown error"
+      error instanceof Error ? error.message : "Unknown error"
     );
 
     await disconnectDatabase().catch(() => {});
