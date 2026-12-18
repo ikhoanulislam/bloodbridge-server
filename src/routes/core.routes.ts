@@ -456,4 +456,73 @@ coreRouter.get("/public/impact", async (_req, res) => {
   });
 });
 
+// Homepage community feed; only explicitly opted-in donors are featured.
+type SpotlightAccount = Account & { spotlightOptIn?: boolean; spotlightName?: string };
+const spotlightUsers = db.collection<SpotlightAccount>("user");
+const spotlightAlias = /^[\p{L}\p{M} .'-]{2,32}$/u;
+
+coreRouter.get("/profile/spotlight", verifyJWT, requireRoles("donor"), async (_req, res) => {
+  const u = await spotlightUsers.findOne(
+    { _id: userId(actor(res).id), role: "donor", status: "active" },
+    { projection: { spotlightOptIn: 1, spotlightName: 1 } }
+  );
+  if (!u) throw new HttpError(403, "Account is not active.");
+  res.set("Cache-Control", "private, no-store");
+  res.json({ success: true, enabled: u.spotlightOptIn === true, displayName: u.spotlightName ?? "" });
+});
+
+coreRouter.patch("/profile/spotlight", verifyJWT, requireRoles("donor"), async (req, res) => {
+  const input = body(req);
+  if (typeof input.enabled !== "boolean") throw new HttpError(400, "Invalid consent setting.");
+  const enabled = input.enabled;
+  let displayName = "";
+  if (enabled) {
+    if (typeof input.displayName !== "string") throw new HttpError(400, "Enter a display name.");
+    displayName = input.displayName.trim();
+    if (!spotlightAlias.test(displayName) || !/\p{L}/u.test(displayName)) {
+      throw new HttpError(400, "Choose a display name of 2-32 letters, spaces, apostrophes or hyphens.");
+    }
+  }
+  const result = await spotlightUsers.updateOne(
+    { _id: userId(actor(res).id), role: "donor", status: "active" },
+    { $set: { spotlightOptIn: enabled, spotlightName: displayName } }
+  );
+  if (!result.matchedCount) throw new HttpError(403, "Account is not active.");
+  res.set("Cache-Control", "private, no-store");
+  res.json({ success: true, enabled, displayName });
+});
+
+coreRouter.get("/public/community", async (_req, res) => {
+  const bdNow = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString();
+  const day = bdNow.slice(0, 10), time = bdNow.slice(11, 16);
+  const upcoming = { $or: [{ donationDate: { $gt: day } }, { donationDate: day, donationTime: { $gte: time } }] };
+  const publicLocations = impactLocations.map(({ division, districts }) => ({ division, district: { $in: districts } }));
+  const base: Filter<Donation> = { status: "pending", bloodGroup: { $in: groups }, $and: [{ $or: publicLocations }] };
+  const projection = { bloodGroup: 1, district: 1, division: 1, donationDate: 1, donationTime: 1 };
+  const [upcomingRows, featured] = await Promise.all([
+    requests.find({ ...base, ...upcoming }, { projection, maxTimeMS: 5000 })
+      .sort({ donationDate: 1, donationTime: 1, _id: 1 }).limit(6).toArray(),
+    spotlightUsers.find({
+      role: "donor", status: "active", spotlightOptIn: true,
+      spotlightName: spotlightAlias, bloodGroup: { $in: groups },
+      $or: publicLocations
+    }, { projection: { _id: 0, spotlightName: 1, bloodGroup: 1, district: 1 }, maxTimeMS: 5000 })
+      .sort({ _id: -1 }).limit(6).toArray(),
+  ]);
+  const remainder = 6 - upcomingRows.length;
+  const pastRows = remainder > 0 ? await requests.find({
+    ...base, $nor: upcoming.$or
+  }, { projection, maxTimeMS: 5000 }).sort({ donationDate: -1, donationTime: -1, _id: -1 }).limit(remainder).toArray() : [];
+  res.set("Cache-Control", "no-store");
+  res.json({
+    success: true,
+    requests: [...upcomingRows, ...pastRows].map(r => ({
+      id: String(r._id), bloodGroup: r.bloodGroup, district: r.district,
+      division: r.division, donationDate: r.donationDate, donationTime: r.donationTime
+    })),
+    donors: featured.map(u => ({ displayName: u.spotlightName, bloodGroup: u.bloodGroup, district: u.district })),
+    updatedAt: new Date().toISOString()
+  });
+});
+
 coreRouter.use(handleError);
