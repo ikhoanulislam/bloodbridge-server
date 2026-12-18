@@ -229,7 +229,14 @@ coreRouter.get("/dashboard/stats",verifyJWT,all,async(_req,res)=>{
   const total=counts.reduce((sum,n)=>sum+n,0);
   const donorCount=a.role!=="donor"?await users.countDocuments({role:"donor",status:"active"}):undefined;
   const funding = a.role!=="donor" ? await db.collection("funding").aggregate<{total:number}>([{$match:{status:"paid",currency:"usd"}},{$group:{_id:null,total:{$sum:"$amount"}}}]).toArray() : [];
-  res.json({success:true,stats:{...stats,total,...(donorCount===undefined?{}:{donorCount}),...(a.role!=="donor"?{fundingTotal:funding[0]?.total??0}:{})}});
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth()-11, 1));
+  const trends = await requests.aggregate<{_id:string;count:number}>([
+    {$match:{...filter,createdAt:{$gte:start,$lte:now}}},
+    {$group:{_id:{$dateToString:{format:"%Y-%m-%d",date:"$createdAt",timezone:"Asia/Dhaka"}},count:{$sum:1}}},
+    {$sort:{_id:1}}
+  ]).toArray();
+  res.json({success:true,stats:{...stats,total,trends,...(donorCount===undefined?{}:{donorCount}),...(a.role!=="donor"?{fundingTotal:funding[0]?.total??0}:{})}});
 });
 const handleError:ErrorRequestHandler=(err,_req,res,next)=>{
   if(res.headersSent){next(err);return;}
