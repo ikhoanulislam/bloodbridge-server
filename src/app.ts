@@ -1,4 +1,5 @@
-﻿import express from "express";
+import { coreRouter } from "./routes/core.routes.js";
+import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { toNodeHandler } from "better-auth/node";
@@ -122,6 +123,8 @@ app.get(
     });
   }
 );
+
+app.use("/api", coreRouter);
 
 // 404 handler
 app.use((_req, res) => {
