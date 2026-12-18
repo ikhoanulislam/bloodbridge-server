@@ -1,3 +1,5 @@
+import { chatRouter } from "./routes/chat.routes.js";
+import { fundingRouter, fundingWebhook } from "./routes/funding.routes.js";
 import { coreRouter } from "./routes/core.routes.js";
 import express from "express";
 import cors from "cors";
@@ -39,6 +41,8 @@ app.use(
 
 // Better Auth routes
 app.all("/api/auth/*splat", toNodeHandler(auth));
+
+app.post("/api/funding/webhook", express.raw({ type: "application/json", limit: "1mb" }), fundingWebhook);
 
 // JSON parser
 app.use(express.json({ limit: "1mb" }));
@@ -124,6 +128,8 @@ app.get(
   }
 );
 
+app.use("/api", fundingRouter);
+app.use("/api", chatRouter);
 app.use("/api", coreRouter);
 
 // 404 handler
