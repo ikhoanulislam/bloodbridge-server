@@ -1,4 +1,4 @@
-import { chatRouter } from "./routes/chat.routes.js";
+﻿import { chatRouter } from "./routes/chat.routes.js";
 import { fundingRouter, fundingWebhook } from "./routes/funding.routes.js";
 import { coreRouter } from "./routes/core.routes.js";
 import express from "express";
@@ -7,7 +7,7 @@ import helmet from "helmet";
 import { toNodeHandler } from "better-auth/node";
 
 import { env } from "./config/env.js";
-import { db } from "./config/database.js";
+import { db, mongoClient } from "./config/database.js";
 import { auth } from "./config/auth.js";
 
 import {
@@ -38,6 +38,28 @@ app.use(
     credentials: true,
   })
 );
+
+// Ensure MongoDB connection before API requests
+app.use("/api", async (_req, res, next) => {
+  try {
+    await mongoClient.connect();
+    next();
+  } catch (error) {
+    console.error(
+      "MongoDB connection failed:",
+      error instanceof Error ? error.name : "Unknown"
+    );
+
+    res.status(503).json({
+      success: false,
+      service: "BloodBridge API",
+      status: "degraded",
+      database: "disconnected",
+      environment: env.NODE_ENV,
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
 
 // Better Auth routes
 app.all("/api/auth/*splat", toNodeHandler(auth));
