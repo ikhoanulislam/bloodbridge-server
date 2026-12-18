@@ -227,8 +227,9 @@ coreRouter.get("/dashboard/stats",verifyJWT,all,async(_req,res)=>{
   const counts=await Promise.all(statuses.map(status=>requests.countDocuments({...filter,status})));
   const stats=Object.fromEntries(statuses.map((s,i)=>[s,counts[i]]));
   const total=counts.reduce((sum,n)=>sum+n,0);
-  const donorCount=a.role==="admin"?await users.countDocuments({role:"donor",status:"active"}):undefined;
-  res.json({success:true,stats:{...stats,total,...(donorCount===undefined?{}:{donorCount})}});
+  const donorCount=a.role!=="donor"?await users.countDocuments({role:"donor",status:"active"}):undefined;
+  const funding = a.role!=="donor" ? await db.collection("funding").aggregate<{total:number}>([{$match:{status:"paid",currency:"usd"}},{$group:{_id:null,total:{$sum:"$amount"}}}]).toArray() : [];
+  res.json({success:true,stats:{...stats,total,...(donorCount===undefined?{}:{donorCount}),...(a.role!=="donor"?{fundingTotal:funding[0]?.total??0}:{})}});
 });
 const handleError:ErrorRequestHandler=(err,_req,res,next)=>{
   if(res.headersSent){next(err);return;}
@@ -236,4 +237,89 @@ const handleError:ErrorRequestHandler=(err,_req,res,next)=>{
   console.error("Core API error:",err instanceof Error?err.name:"Unknown");
   res.status(500).json({success:false,message:"Unable to complete the request."});
 };
+// Authenticated avatar upload (JPEG only, capped below the existing JSON body limit).
+coreRouter.post("/profile/avatar", verifyJWT, all, async (req, res) => {
+  const key = process.env.IMGBB_API_KEY?.trim();
+  if (!key) throw new HttpError(503, "Image upload is not configured.");
+  const image = field(body(req), "image", 560000);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length % 4 !== 0) {
+    throw new HttpError(400, "Invalid image data.");
+  }
+  const bytes = Buffer.from(image, "base64");
+  if (bytes.length < 4 || bytes.length > 400 * 1024 ||
+      bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff ||
+      bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
+    throw new HttpError(400, "A JPEG image under 400 KB is required.");
+  }
+  const uid = userId(actor(res).id);
+  type AvatarAccount = Account & { avatarUploadAt?: Date };
+  const accounts = db.collection<AvatarAccount>("user");
+  const now = new Date();
+  const limit = await accounts.updateOne(
+    { _id: uid, status: "active", $or: [
+      { avatarUploadAt: { $exists: false } },
+      { avatarUploadAt: { $lte: new Date(now.getTime() - 30000) } }
+    ] },
+    { $set: { avatarUploadAt: now } }
+  );
+  if (!limit.matchedCount) throw new HttpError(429, "Please wait 30 seconds before another upload.");
+  const endpoint = new URL("https://api.imgbb.com/1/upload");
+  endpoint.searchParams.set("key", key);
+  const form = new FormData();
+  form.set("image", image);
+  let result: { success?: boolean; data?: { url?: string } };
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw new Error("Provider rejected upload");
+    result = await response.json() as typeof result;
+  } catch {
+    throw new HttpError(502, "Image service is unavailable. Try again later.");
+  }
+  let url: URL;
+  try {
+    if (!result.success || typeof result.data?.url !== "string") throw new Error("Missing image");
+    url = new URL(result.data.url);
+    if (url.protocol !== "https:" || url.hostname !== "i.ibb.co" || url.username || url.password || url.port) throw new Error("Unexpected image URL");
+  } catch {
+    throw new HttpError(502, "Image service returned an invalid response.");
+  }
+  const saved = await accounts.updateOne(
+    { _id: uid, status: "active" },
+    { $set: { image: url.href, updatedAt: new Date() } }
+  );
+  if (!saved.matchedCount) throw new HttpError(403, "Account is not active.");
+  res.json({ success: true, image: url.href });
+});
+const contactMessages=db.collection<{
+  name:string; email:string; subject:string; message:string; createdAt:Date;
+}>("contact_messages");
+let contactWindow=0,contactSubmissions=0;
+coreRouter.post("/contact",async(req,res)=>{
+  const clean=(v:unknown,max:number,min=1)=>{
+    if(typeof v!=="string"||v.trim().length<min||v.trim().length>max)throw new HttpError(400,"Please complete the contact form correctly.");
+    return v.trim();
+  };
+  if(req.body?.website)throw new HttpError(400,"Invalid form submission.");
+  const name=clean(req.body?.name,80),email=clean(req.body?.email,160).toLowerCase();
+  const subject=clean(req.body?.subject,120),message=clean(req.body?.message,1500,10);
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new HttpError(400,"Enter a valid email address.");
+  const hour=Math.floor(Date.now()/3600000);
+  if(contactWindow!==hour){contactWindow=hour;contactSubmissions=0;}
+  if(contactSubmissions>=100)throw new HttpError(429,"Contact service is busy. Please try later.");
+  contactSubmissions++;
+  await contactMessages.insertOne({name,email,subject,message,createdAt:new Date()});
+  res.status(201).json({success:true});
+});
+coreRouter.get("/admin/contact-messages",verifyJWT,requireRoles("admin"),async(req,res)=>{
+  const raw=req.query.page,page=raw===undefined?1:Number(raw);
+  if(!Number.isSafeInteger(page)||page<1||page>1000)throw new HttpError(400,"Invalid page.");
+  const [items,total]=await Promise.all([
+    contactMessages.find({}).sort({createdAt:-1,_id:-1}).skip((page-1)*10).limit(10).toArray(),
+    contactMessages.countDocuments({})
+  ]);
+  res.set("Cache-Control","private, no-store");
+  res.json({success:true,items:items.map(v=>({id:String(v._id),name:v.name,email:v.email,subject:v.subject,message:v.message,createdAt:v.createdAt})),page,total,pages:Math.ceil(total/10)});
+});
 coreRouter.use(handleError);
